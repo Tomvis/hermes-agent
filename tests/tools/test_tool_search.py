@@ -996,16 +996,16 @@ class TestEagerTools:
         )
 
     def test_eager_parses_names_and_globs_and_defaults_empty(self, caplog):
-        from tools.tool_search import ToolSearchConfig
+        from tools.deferral import ToolSearchConfig
         assert ToolSearchConfig.from_raw(None).eager_tools == frozenset()
         cfg = ToolSearchConfig.from_raw({"eager": ["mcp__ha__*", " GetLiveContext ", ""]})
         assert cfg.eager_tools == {"mcp__ha__*", "GetLiveContext"}
-        with caplog.at_level("WARNING", logger="tools.tool_search"):
+        with caplog.at_level("WARNING", logger="tools.deferral"):
             assert ToolSearchConfig.from_raw({"eager": "mcp__ha__*"}).eager_tools == frozenset()
         assert any("tools.tool_search.eager" in r.getMessage() for r in caplog.records)
 
     def test_eager_mcp_tools_stay_visible_others_still_defer(self):
-        from tools.tool_search import assemble_tool_defs, ToolSearchConfig, BRIDGE_TOOL_NAMES
+        from tools.deferral import assemble_tool_defs, ToolSearchConfig, BRIDGE_TOOL_NAMES
         for name in ("mcp__ha__GetLiveContext", "mcp__ha__HassTurnOn", "mcp__other__search"):
             self._register(name)
         defs = [_td("terminal", "Run shell"), _td("mcp__ha__GetLiveContext"),
@@ -1019,7 +1019,7 @@ class TestEagerTools:
         assert set(BRIDGE_TOOL_NAMES) <= names
 
     def test_eager_beats_explicit_defer_but_never_unlocks_bridge_names(self):
-        from tools.tool_search import is_deferrable_tool_name, BRIDGE_TOOL_NAMES
+        from tools.deferral import is_deferrable_tool_name, BRIDGE_TOOL_NAMES
         self._register("mcp__ha__HassTurnOff")
         assert is_deferrable_tool_name("mcp__ha__HassTurnOff")
         assert not is_deferrable_tool_name(
@@ -1028,7 +1028,7 @@ class TestEagerTools:
             assert not is_deferrable_tool_name(name, None, frozenset({"*"}))
 
     def test_bridge_refuses_eager_tool_with_call_directly_error(self, monkeypatch):
-        import tools.tool_search as tool_search
+        import tools.deferral as tool_search
         self._register("mcp__ha__HassLightSet")
         cfg = tool_search.ToolSearchConfig.from_raw({"eager": ["mcp__ha__*"]})
         monkeypatch.setattr(tool_search, "load_config_readonly", lambda: cfg)

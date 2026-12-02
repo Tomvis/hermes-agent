@@ -1,7 +1,7 @@
 """HERMES-23: a nested free-form object (additionalProperties, no properties) must not gain
 ``properties: {}`` -- gpt-5.x then emits ``{}`` for it (MA's call_tool ``arguments``)."""
 
-from tools.mcp_tool_schema import _normalize_mcp_input_schema
+from tools.mcp.schema import _normalize_mcp_input_schema
 from tools.schema_sanitizer import sanitize_tool_schemas
 
 CALL_TOOL = {

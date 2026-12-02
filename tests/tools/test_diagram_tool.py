@@ -226,7 +226,7 @@ def test_schema_tells_the_model_to_quote_punctuated_labels():
 
 
 def test_diagram_toolset_is_opt_in_only():
-    from toolsets import _HERMES_CORE_TOOLS, resolve_toolset
+    from tools.toolsets import _HERMES_CORE_TOOLS, resolve_toolset
 
     assert resolve_toolset("diagram", include_registry=False) == ["render_mermaid"]
     assert "render_mermaid" not in _HERMES_CORE_TOOLS
@@ -235,7 +235,7 @@ def test_diagram_toolset_is_opt_in_only():
 
 
 def test_gateway_auto_attaches_the_png(kroki):
-    from gateway.run import _collect_auto_append_media_tags
+    from gateway.run_media_append import _collect_auto_append_media_tags
 
     result = json.dumps(_render(source="graph TD; a-->b"))
     path = json.loads(result)["path"]
