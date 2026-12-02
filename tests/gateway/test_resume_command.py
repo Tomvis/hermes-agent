@@ -344,10 +344,11 @@ class TestHandleResumeCommand:
         seed_messages(db, "api-ha", {"role": "user", "content": "lights"})
         db.sessions.set_title("api-ha", "Home Assistant Chat")
 
-        listing = _make_event(text="/sessions all")
+        # upstream v0.23.6: /sessions is an alias of /resume; `all` leads the listing
+        listing = _make_event(text="/resume all")
         runner = _make_runner(session_db=db, event=listing)
         runner._resume_caller_is_admin = lambda _source: True
-        result = await runner._handle_sessions_command(listing)
+        result = await runner._handle_resume_command(listing)
         assert "Home Assistant Chat" in result and "api-ha" in result
 
         bare = _make_event(text="/resume api-ha")

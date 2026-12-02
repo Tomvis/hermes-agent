@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from tools import mcp_tool_registration as _registration
-from tests.tools.test_mcp_structured_content import (  # noqa: F401 (fixture)
+from tools.mcp import registration as _registration
+from tests.tools.mcp.test_mcp_structured_content import (  # noqa: F401 (fixture)
     _FakeCallToolResult, _FakeContentBlock, _patch_mcp_server,
 )
 
