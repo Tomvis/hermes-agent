@@ -24,8 +24,7 @@ _JSON_MEDIA_TOOL_PATH_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 # Tool output may hold literal MEDIA: examples (docs, logs); only deliberate media producers may auto-append.
-_AUTO_APPEND_MEDIA_TOOL_NAMES = {"text_to_speech", "text_to_speech_tool", *_JSON_MEDIA_TOOL_PATH_FIELDS,
-                                 "render_mermaid"}  # h5 (HERMES-54)
+_AUTO_APPEND_MEDIA_TOOL_NAMES = {"text_to_speech", "text_to_speech_tool", *_JSON_MEDIA_TOOL_PATH_FIELDS}
 
 _ABS_PATH_PREFIX = r'(?:[A-Za-z]:[/\\]|/|~\/)'
 _MEDIA_EXTENSION = (r'\.(?:png|jpe?g|gif|webp|'
