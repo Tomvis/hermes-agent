@@ -1,0 +1,10 @@
+name: h5-tom
+version: "1.0.0"
+kind: standalone
+description: "h5 (HERMES-83): Tom's chat extras - render_mermaid (Mermaid -> PNG via Kroki), its Telegram media delivery, and /recap"
+author: Tomvis
+provides_tools:
+  - render_mermaid
+provides_hooks:
+  - post_tool_call
+  - transform_llm_output
