@@ -340,3 +340,87 @@ def test_agent_tool_execution_dispatches_trimmed_args(manager, ha_tool, monkeypa
     )
 
     assert dispatched == [_TRIMMED]
+
+
+# ── coercion parity with the core patch (blank is judged after schema coercion) ───────────────
+
+_CURSOR_SCHEMA = {**_HA_SCHEMA, "properties": {
+    **_HA_SCHEMA["properties"], "cursor": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None}}}
+# raw model args -> what the server receives (core h5: coerce, then drop blank optionals)
+_COERCED_CASES = [
+    ({"name": "x", "note": "", "domain": "[]"}, {"name": "x", "note": ""}),
+    ({"name": "x", "note": "", "cursor": "null"}, {"name": "x", "note": ""}),
+    ({"name": "x", "note": "", "device_class": ""}, {"name": "x", "note": "", "device_class": [""]}),
+    ({"name": "x", "note": "", "floor": "{}", "domain": "[\"light\"]"}, {"name": "x", "note": "", "floor": "{}",
+                                                                         "domain": ["light"]}),
+]
+
+
+@pytest.mark.parametrize(("sent", "received"), _COERCED_CASES)
+def test_agent_loop_judges_blanks_after_coercion(manager, ha_tool, monkeypatch, sent, received):
+    """Agent loop: middleware on raw args, then the real handle_function_call coerces and dispatches."""
+    from agent import relay_tools, tool_executor
+    from tools import calls as call_path
+
+    make, calls = ha_tool
+    name = make(schema=_CURSOR_SCHEMA)
+    monkeypatch.setattr(relay_tools, "execute", lambda _n, args, callback, **_k: (callback(args), args))
+    monkeypatch.setattr(tool_executor, "_dispatch_authorized_once", lambda _agent, _state, ref, **_k:
+                        call_path.handle_function_call(name, ref.args, task_id="t1", session_id="s1",
+                                                       tool_call_id="c1", turn_id="u1", skip_pre_tool_call_hook=True,
+                                                       skip_tool_request_middleware=True))
+
+    tool_executor._run_agent_tool_execution_middleware(
+        SimpleNamespace(session_id="s1"), function_name=name, function_args=dict(sent),
+        effective_task_id="t1", tool_call_id="c1", execute=None,
+    )
+
+    assert calls == [received]
+
+
+@pytest.mark.parametrize(("sent", "received"), _COERCED_CASES)
+def test_direct_call_judges_blanks_after_coercion(manager, ha_tool, sent, received):
+    from tools import calls as call_path
+
+    make, calls = ha_tool
+    name = make(schema=_CURSOR_SCHEMA)
+
+    call_path.handle_function_call(name, dict(sent), task_id="t1", session_id="s1", tool_call_id="c1", turn_id="u1")
+
+    assert calls == [received]
+
+
+def test_dropped_keys_keep_raw_values_for_the_rest(module, manager, ha_tool):
+    """Only keys are removed; kept values stay raw so dispatch coerces them exactly once."""
+    make, _calls = ha_tool
+    name = make(schema=_CURSOR_SCHEMA)
+    args = {"name": "x", "note": "", "domain": "[\"light\"]", "cursor": "null", "brightness": "3"}
+
+    out = module.drop_blank_optionals(name, args)
+
+    assert out == {"args": {"name": "x", "note": "", "domain": "[\"light\"]", "brightness": "3"},
+                   "source": "h5-mcp-args"}
+    assert args["cursor"] == "null"
+
+
+def test_coercion_import_tripwire(module):
+    """The computed import must resolve to core's dispatch coercion, not the raw-args fallback."""
+    from tools.arg_coercion import coerce_tool_args
+
+    assert module._COERCION_MODULE == "tools.arg_coercion"
+    assert module._coerce is coerce_tool_args
+
+
+def test_coercion_failure_judges_raw_args(module, manager, ha_tool, monkeypatch):
+    make, _calls = ha_tool
+    name = make()
+    monkeypatch.setattr(module, "_coerce", lambda *_a: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    assert module.drop_blank_optionals(name, dict(_SENT)) == {"args": _TRIMMED, "source": "h5-mcp-args"}
+
+
+def test_manifest_passes_the_plugin_validator():
+    from hermes_cli.plugin_validate import validate_plugin_dir
+
+    report = validate_plugin_dir(_PLUGIN_DIR).to_dict()
+    assert report["ok"], [c for c in report["checks"] if not c["ok"]]

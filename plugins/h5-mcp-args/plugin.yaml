@@ -3,3 +3,5 @@ version: "1.0.0"
 kind: standalone
 description: "h5 (HERMES-83): omit blank optional MCP args for servers with mcp_servers.<name>.drop_empty_args (tool_request middleware)"
 author: Tomvis
+provides_middleware:
+  - tool_request

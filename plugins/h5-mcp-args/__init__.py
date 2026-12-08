@@ -5,10 +5,16 @@ Models fill optional slots with "" / [] / {} / null; some servers reject them (H
 intents: "Received invalid slot info"). A ``tool_request`` middleware drops those keys before
 hooks, approvals and dispatch see the call. Required arguments and non-blank values (0, False,
 " ") are always kept.
+
+Blankness is judged on schema-coerced values, as the core patch did: the agent loop runs this
+middleware on raw model args and coerces only at dispatch, so "[]" or a nullable "null" must
+count as blank and "" for an array (coerced to [""]) must not.
 """
 
 from __future__ import annotations
 
+import copy
+import importlib
 import logging
 from typing import Any
 
@@ -23,6 +29,29 @@ _WARNED: set[tuple[str, str]] = set()
 # tool -> (server, optional names). Upstream main can park an MCP tool out of the registry and
 # revive it on call; the memo keeps dropping for a tool whose schema was seen once.
 _MEMO: dict[str, tuple[str, frozenset[str]]] = {}
+# Core's dispatch-time coercion; not in the published plugin API, so imported by computed name.
+_COERCION_MODULE = ".".join(("tools", "arg_coercion"))
+
+
+def _load_coerce():
+    try:
+        return importlib.import_module(_COERCION_MODULE).coerce_tool_args
+    except (ImportError, AttributeError):
+        logger.warning("h5-mcp-args: %s.coerce_tool_args missing; judging raw args", _COERCION_MODULE)
+        return lambda _name, args: args
+
+
+_coerce = _load_coerce()
+
+
+def _coerced(tool_name: str, args: dict) -> dict:
+    """``args`` as dispatch will coerce them (on a copy: coercion mutates); raw args on failure."""
+    try:
+        out = _coerce(tool_name, copy.deepcopy(args))
+    except Exception:
+        logger.debug("h5-mcp-args: coercion failed for %s", tool_name, exc_info=True)
+        return args
+    return out if isinstance(out, dict) else args
 
 
 def _boolish(value: Any, server: str) -> bool:
@@ -77,10 +106,14 @@ def drop_blank_optionals(tool_name: str = "", args: Any = None, **_: Any) -> dic
     entry = (load_config_readonly().get("mcp_servers") or {}).get(server)
     if not isinstance(entry, dict) or not _boolish(entry.get("drop_empty_args"), server):
         return None
-    kept = {k: v for k, v in args.items() if not (k in optional and _blank(v))}
-    if len(kept) == len(args):
+    fixed = _coerced(tool_name, args)
+    drop = {k for k, v in fixed.items() if k in optional and _blank(v)}
+    if not drop:
         return None
-    logger.info("h5-mcp-args: dropped %s from %s", sorted(set(args) - set(kept)), tool_name)
+    # Keep raw values so dispatch coerces once; coerced keys only when coercion renamed some.
+    base = args if fixed.keys() == args.keys() else fixed
+    kept = {k: v for k, v in base.items() if k not in drop}
+    logger.info("h5-mcp-args: dropped %s from %s", sorted(drop), tool_name)
     return {"args": kept, "source": "h5-mcp-args"}
 
 

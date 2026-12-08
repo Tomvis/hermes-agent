@@ -588,6 +588,46 @@ def test_recap_reads_the_real_state_db(recap):
     assert recap.recap_command("", session_id="sess-empty") == "Nothing to recap yet."
 
 
+def test_recap_follows_compression_to_the_live_tip(recap):
+    from persistence_assembly import open_persistence, profile_scope
+    from tests.fixtures.storage_seed import seed_messages, seed_session
+
+    store = open_persistence(profile_scope(home=get_hermes_home()))
+    try:
+        seed_session(store, "root", "telegram")
+        seed_messages(store, "root", {"role": "user", "content": "before compression"})
+        store.sessions.end("root", "compression")
+        seed_session(store, "child", "telegram", parent_session_id="root")
+        seed_messages(store, "child", {"role": "user", "content": "after compression"})
+    finally:
+        store.close()
+
+    assert recap.recap_command("", session_id="root") == "👤 after compression"
+
+
+def test_recap_caps_at_max_turns(recap):
+    from persistence_assembly import open_persistence, profile_scope
+    from tests.fixtures.storage_seed import seed_messages, seed_session
+
+    store = open_persistence(profile_scope(home=get_hermes_home()))
+    try:
+        seed_session(store, "long", "telegram")
+        seed_messages(store, "long", *({"role": "user", "content": f"m{i:02d}"} for i in range(25)))
+    finally:
+        store.close()
+
+    lines = recap.recap_command("999", session_id="long").split("\n\n")
+    assert recap.MAX_TURNS == 20
+    assert lines == [f"👤 m{i:02d}" for i in range(5, 25)]
+
+
+def test_manifest_passes_the_plugin_validator():
+    from hermes_cli.plugin_validate import validate_plugin_dir
+
+    report = validate_plugin_dir(_PLUGIN_DIR).to_dict()
+    assert report["ok"], [c for c in report["checks"] if not c["ok"]]
+
+
 def test_recap_without_a_session(recap):
     assert recap.recap_command("") == "No active session."
 
