@@ -27,7 +27,6 @@ from gateway.slash_commands_branch_thread import (
     BRANCH_THREAD_PLATFORMS, branch_dest_source, branch_thread_parent, format_thread_ref, parse_branch_args,
 )
 from gateway.slash_commands_status import history_unreadable
-from hermes_cli.session_recap import _coerce_text
 
 logger = logging.getLogger("gateway.run")  # log-record parity with gateway/run.py
 
@@ -1308,33 +1307,9 @@ class GatewaySessionCommandsMixin:
                      room=source.chat_name or source.chat_id, msg_part=msg_part) + left_notice
         if not msg_count:
             return t("gateway.resume.resumed_no_count", title=title) + left_notice
-        key = "gateway.resume.resumed_one" if msg_count == 1 else "gateway.resume.resumed_many"
-        # The paused-messages notice belongs to the resume line, ahead of the transcript tail.
-        reply = t(key, title=title, count=msg_count) + left_notice
-        tail = self._resume_tail(history)
-        return f"{reply}\n\n{tail}" if tail else reply
-
-    @staticmethod
-    def _resume_tail(history: list, turns: int = 6, budget: int = 2500) -> str:
-        """h5 (HERMES-29): the last user/assistant texts, so a chat platform shows what it resumed
-        (it cannot replay the transcript itself). Tool traffic and empty assistant turns skipped."""
-        lines: list[str] = []
-        for message in reversed(history or []):
-            role = message.get("role")
-            if role not in ("user", "assistant"):
-                continue
-            text = " ".join(_coerce_text(message.get("content")).split())
-            if not text:
-                continue
-            limit = 200 if role == "user" else 400
-            text = text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-            line = ("👤 " if role == "user" else "🤖 ") + text
-            if lines and sum(len(x) for x in lines) + len(line) > budget:
-                break
-            lines.append(line)
-            if len(lines) == turns:
-                break
-        return "\n\n".join(reversed(lines))
+        if msg_count == 1:
+            return t("gateway.resume.resumed_one", title=title, count=msg_count) + left_notice
+        return t("gateway.resume.resumed_many", title=title, count=msg_count) + left_notice
 
     async def _resume_listing_reply(self, source, session_key: str, allow_all: bool, include_unnamed: bool,
                                     search_query: str | None) -> str:
