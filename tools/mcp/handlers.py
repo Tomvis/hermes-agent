@@ -963,20 +963,15 @@ async def _tool_call_scope(server, parallel: bool, turn_callbacks: tuple):
     yield
 
 
-def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *, native_images: bool = False,
-                       drop_empty: frozenset = frozenset()):
+def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *, native_images: bool = False):
     """Sync handler (``handler(args_dict, **kwargs)``) calling an MCP tool via the background loop. Always a JSON
     string, except with ``native_images`` (the registry handler the agent loop dispatches): a result carrying
     images then becomes the ``_multimodal`` envelope when the active route takes images in tool results.
     Direct callers (plugins' ``ctx.call_mcp``) keep the string contract, the ``MEDIA:`` paths and the SDK's
-    ``structuredContent`` wrapper, which only the model view collapses.
-    ``drop_empty`` (h5): argument names omitted when blank ("", [], {}, None) — for servers that reject
-    blank optional slots that models fill in anyway (HA intents: "Received invalid slot info")."""
+    ``structuredContent`` wrapper, which only the model view collapses."""
     op = f"tools/call {tool_name}"
 
     def _handler(args: dict, **kwargs) -> Any:
-        if drop_empty and isinstance(args, dict):
-            args = {k: v for k, v in args.items() if not (k in drop_empty and (v is None or v in ("", [], {})))}
         # Security boundary: untrusted-server write tools need approval before ANY transport work (incl. lazy spawn).
         booked: list = []  # a costed call's charge; refunded when the call never reaches the server
         cached_read_only = _tool_is_read_only(server_name, tool_name)

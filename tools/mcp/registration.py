@@ -310,17 +310,10 @@ class _Candidate:
         return self.origin.startswith(_UTILITY_ORIGIN_PREFIX)
 
 
-def _optional_args(tool: Any) -> frozenset:
-    schema = mcp_field(tool, "input_schema", "inputSchema") or {}
-    props, required = schema.get("properties"), schema.get("required")
-    return frozenset(props or ()) - frozenset(required if isinstance(required, list) else ())
-
-
 def _tool_candidates(name: str, tools: Iterable[Any], should_register: Callable[[str], bool],
-                     tool_timeout, *, drop_empty: bool = False) -> list[_Candidate]:
+                     tool_timeout) -> list[_Candidate]:
     """Native tools (live SDK objects or cache stand-ins) -> candidates. The injection scan runs on
-    BOTH paths: the cache file is user-writable JSON. ``drop_empty`` (``mcp_servers.<name>.drop_empty_args``)
-    omits blank optional arguments before ``tools/call``."""
+    BOTH paths: the cache file is user-writable JSON."""
     out: list[_Candidate] = []
     for t in tools:
         if not should_register(t.name):
@@ -328,9 +321,7 @@ def _tool_candidates(name: str, tools: Iterable[Any], should_register: Callable[
             continue
         _schema._scan_mcp_description(name, t.name, t.description or "")
         schema = _schema._convert_mcp_schema(name, t)
-        handler = _handlers._make_tool_handler(
-            name, t.name, tool_timeout, native_images=True,
-            drop_empty=_optional_args(t) if drop_empty else frozenset())
+        handler = _handlers._make_tool_handler(name, t.name, tool_timeout, native_images=True)
         out.append(_Candidate(schema["name"], f"tool {t.name!r}", schema, handler))
     return out
 
@@ -471,8 +462,7 @@ def _register_server_tools(name: str, server: "MCPServerTask", config: dict) -> 
     key = _server_key_for_task(server)
     _record_tool_trust_metadata(name, config, server._tools, key)
     _warn_unknown_cost_keys(name, key, [t.name for t in server._tools if getattr(t, "name", None)])
-    candidates = _tool_candidates(name, server._tools, should_register, server.tool_timeout,
-                                  drop_empty=_drop_empty(config))
+    candidates = _tool_candidates(name, server._tools, should_register, server.tool_timeout)
     candidates += _utility_candidates(name, _select_utility_schemas(name, server, config), server.tool_timeout)
     # Judged by the connection's owner scope (the ``(scope, name)`` key the registration below
     # publishes into), never by the bare name resolved in the caller's context.
@@ -491,10 +481,6 @@ def _register_server_tools(name: str, server: "MCPServerTask", config: dict) -> 
     if registered and not (_core._server_registry_scope(key) or '').startswith('editor-session:'):
         _write_schema_cache(name, server, config, should_register)
     return registered
-
-
-def _drop_empty(config: dict) -> bool:
-    return _parse_boolish(config.get("drop_empty_args"), default=False)
 
 
 def _connection_identity(config: dict) -> tuple:
@@ -654,8 +640,7 @@ def _register_connected_into_current_scope(servers: dict) -> int:
         _record_scope_trust(name, config, scope)
         if registry.get_tool_names_for_toolset(f"mcp-{name}"):
             continue
-        candidates = _tool_candidates(name, server._tools, _make_tool_filter(name, config), server.tool_timeout,
-                                      drop_empty=_drop_empty(config))
+        candidates = _tool_candidates(name, server._tools, _make_tool_filter(name, config), server.tool_timeout)
         candidates += _utility_candidates(
             name, _select_utility_schemas(name, server, config), server.tool_timeout)
         names = _register_candidates(
@@ -682,8 +667,7 @@ def _register_from_cache_sync(name: str, config: dict, entry: dict) -> list[str]
     tool_timeout = _resolve_tool_timeout(config)
     cached_tools = _cached_tools(tools_from_cache_entry(entry))
     _record_tool_trust_metadata(name, config, cached_tools)
-    candidates = _tool_candidates(name, cached_tools, _make_tool_filter(name, config), tool_timeout,
-                                  drop_empty=_drop_empty(config))
+    candidates = _tool_candidates(name, cached_tools, _make_tool_filter(name, config), tool_timeout)
     candidates += _utility_candidates(name, utility_tools_from_cache_entry(entry), tool_timeout)
     registered = _register_candidates(
         name, candidates, check_fn=_make_check_fn(name), scope=_core._mcp_registry_scope, lazy=True,
