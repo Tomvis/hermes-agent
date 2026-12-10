@@ -486,6 +486,11 @@ def _tool_def_names(tool_defs: Iterable[dict[str, Any]]) -> Iterable[str]:
     return (_fn(td).get("name", "") for td in tool_defs)
 
 
+def _cfg_is_deferrable(cfg, name: str) -> bool:
+    """Duck-typed ``cfg.is_deferrable``: upstream test stubs carry only ``effective_defer_tools``."""
+    return is_deferrable_tool_name(name, cfg.effective_defer_tools, getattr(cfg, "eager_tools", frozenset()))
+
+
 def session_tool_names(tool_defs: Iterable[dict[str, Any]]) -> frozenset[str]:
     """Every tool name in the session's ``tool_defs`` — what this session can actually
     reach. Public wrapper over the private name extractor so callers outside this module
@@ -843,7 +848,7 @@ def dispatch_tool_describe(args: dict[str, Any], *, current_tool_defs: list[dict
         elif unavailable := session_unavailable_error(name, session_names):
             # A core tool absent here, deferred or not: tool_search cannot surface it.
             errors[name] = unavailable
-        elif _registry_entry(name) is not None and not load_config_readonly().is_deferrable(name):
+        elif _registry_entry(name) is not None and not _cfg_is_deferrable(load_config_readonly(), name):
             # Registered but bridge/core/GUI-surface: a real name, wrong door.
             errors[name] = not_deferrable_error(name, session_names)
         else:
@@ -864,7 +869,7 @@ def scoped_deferrable_names(tool_defs: list[dict[str, Any]]) -> frozenset[str]:
     universe ``tool_call`` may reach. Gates bridge dispatch AND the executor unwrap so a
     restricted session cannot invoke an out-of-scope tool via the bridge."""
     config = load_config_readonly()
-    return frozenset(n for n in _tool_def_names(tool_defs) if n and config.is_deferrable(n))
+    return frozenset(n for n in _tool_def_names(tool_defs) if n and _cfg_is_deferrable(config, n))
 
 
 def out_of_scope_reason(name: str) -> Optional[str]:
@@ -927,7 +932,7 @@ def resolve_underlying_call(args: dict[str, Any], session_tool_names: Optional[I
     unavailable = session_unavailable_error(name, session_tool_names)
     if unavailable:
         return None, {}, unavailable
-    if not load_config_readonly().is_deferrable(name):
+    if not _cfg_is_deferrable(load_config_readonly(), name):
         return None, {}, not_deferrable_error(name, session_tool_names)
     return name, raw_args, None
 
