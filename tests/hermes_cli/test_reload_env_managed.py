@@ -22,7 +22,7 @@ def managed(tmp_path, monkeypatch):
     monkeypatch.setattr(env_loader, "_LOADED_DOTENV_KEYS", set())
     monkeypatch.setattr(env_loader, "_MANAGED_DOTENV_KEYS", set())
     # The startup terminal bridge sets TERMINAL_ENV, which reload_env drops (upstream): keep counts to our keys.
-    monkeypatch.setattr(env_loader, "_reapply_terminal_config_bridge", lambda home: None)
+    monkeypatch.setattr(env_loader, "_reapply_terminal_config_bridge", lambda home, env=None: None)
     managed_scope.invalidate_managed_cache()
     cfg.invalidate_env_cache()
     yield admin / ".env"
