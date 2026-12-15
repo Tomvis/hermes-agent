@@ -1,0 +1,5 @@
+name: h5-voice
+version: "1.0.0"
+kind: standalone
+description: "h5 (REQ-4): Home Assistant (ha-*) sessions don't wait on Hindsight recall on their first turn; memory arrives from turn 2"
+author: Tomvis
