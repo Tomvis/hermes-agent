@@ -7,6 +7,11 @@ the identity adapter names ``ha-*``, this starts that recall in the background a
 the result reaches turn 2, exactly as a recall that missed the join already did. Every other session,
 and every later turn, keeps the stock behaviour.
 
+HERMES-174: the first agent build in a gateway process also imported ``openai`` (~1.1 s) and the memory
+provider's client (``hindsight_client``, ~2 s of pydantic schema building) on the turn's hot path, so
+the first HA turn after every restart waited ~3 s more than any later one. The gateway's boot warm-up
+(``gateway.run._warm_turn_machinery_sync``, run before the inbound gate opens) is wrapped to import both.
+
 Patched at runtime so neither core nor the vendored plugin (``scripts/h5_vendored_hindsight.py``
 keeps it byte-equal to the catalog pin) is edited. If a re-vendor renames what this relies on, the
 patch is skipped with a warning and ``tests/plugins/test_h5_voice.py`` fails.
@@ -17,6 +22,7 @@ from __future__ import annotations
 import functools
 import importlib
 import logging
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +33,8 @@ REQUIRED_ATTRS = ("prefetch", "queue_prefetch", "_finish_prefetch", "_recall_dis
                   "_recall_sync", "_prefetch_queued", "_session_id")
 _PROVIDER_MODULE = "plugins.memory.hindsight"
 _MARK = "__h5_voice__"
+_GATEWAY_MODULE = "gateway.run"
+_GATEWAY_WARMUP = "_warm_turn_machinery_sync"
 
 
 def _no_wait(session_id: str) -> bool:
@@ -75,5 +83,62 @@ def patch_hindsight() -> bool:
     return True
 
 
+def _warm_openai() -> None:
+    from agent.process_bootstrap import _load_openai_cls
+
+    _load_openai_cls()
+
+
+def _configured_memory_provider() -> str:
+    from hermes_cli.config import load_config_readonly
+
+    memory = load_config_readonly().get("memory")
+    return str(memory.get("provider") or "") if isinstance(memory, dict) else ""
+
+
+def _warm_memory_provider() -> None:
+    """Run the configured provider's availability check, as the first build's ``resolve_memory_provider``
+    would: it imports the provider's client. Skills stay unregistered; that remains the build's job."""
+    from agent.memory_provider import is_core_memory_provider
+
+    name = _configured_memory_provider()
+    if not name or is_core_memory_provider(name):
+        return
+    from plugins.memory import load_memory_provider
+
+    provider = load_memory_provider(name, register_skills=False)
+    if provider is not None:
+        provider.is_available()
+
+
+def _wrap_warmup(original):
+    @functools.wraps(original)
+    def warm():
+        result = original()
+        for step in (_warm_openai, _warm_memory_provider):
+            try:
+                step()
+            except Exception as exc:  # the build imports lazily again, as before
+                logger.warning("h5-voice: first-build warm-up skipped %s (%s)", step.__name__, exc)
+        return result
+
+    setattr(warm, _MARK, True)
+    return warm
+
+
+def patch_gateway_warmup() -> bool:
+    """Wrap the gateway's boot warm-up, only in a process that has already loaded the gateway: dashboard,
+    relay and CLI processes load plugins too and must not pay its import."""
+    module = sys.modules.get(_GATEWAY_MODULE)
+    original = getattr(module, _GATEWAY_WARMUP, None) if module is not None else None
+    if original is None:
+        return False
+    if not getattr(original, _MARK, False):
+        setattr(module, _GATEWAY_WARMUP, _wrap_warmup(original))
+        logger.info("h5-voice: gateway boot warm-up also imports the first agent build's clients")
+    return True
+
+
 def register(ctx) -> None:
     patch_hindsight()
+    patch_gateway_warmup()

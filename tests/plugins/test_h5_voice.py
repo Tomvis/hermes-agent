@@ -28,6 +28,16 @@ def _load_plugin():
     return mod
 
 
+@pytest.fixture(autouse=True)
+def _restore_gateway_warmup():
+    """Discovery tests register the plugin for real: keep a loaded gateway's warm-up as other tests expect it."""
+    module = sys.modules.get("gateway.run")
+    original = getattr(module, "_warm_turn_machinery_sync", None)
+    yield
+    if original is not None:
+        module._warm_turn_machinery_sync = original
+
+
 @pytest.fixture
 def hindsight(monkeypatch):
     import plugins.memory.hindsight as hs
@@ -219,3 +229,129 @@ def test_not_patched_unless_enabled(hindsight, tmp_path, monkeypatch):
         assert not getattr(hindsight.HindsightMemoryProvider.prefetch, "__h5_voice__", False)
     finally:
         plugins._reset_plugin_managers_for_tests()
+
+
+# --- HERMES-174: the boot warm-up also takes the first agent build's one-time imports -------------------
+#
+# The first agent build in a gateway process imported ``openai`` (~1.1 s) and the memory provider's client
+# (``hindsight_client``, ~2 s: pydantic schemas for ~300 generated API methods) on the turn's hot path: an
+# HA first turn after every restart waited ~3 s more than any later one. The plugin wraps the gateway's
+# boot warm-up, which already runs before the inbound gate opens, to import both there.
+
+import types
+
+
+@pytest.fixture
+def fake_gateway(monkeypatch):
+    """A loaded ``gateway.run`` with the warm-up the startup path calls (stands in for the 2 s real import)."""
+    calls: list = []
+    mod = types.ModuleType("gateway.run")
+
+    def _warm_turn_machinery_sync() -> int:
+        calls.append("core")
+        return 7
+
+    mod._warm_turn_machinery_sync = _warm_turn_machinery_sync
+    monkeypatch.setitem(sys.modules, "gateway.run", mod)
+    return mod, calls
+
+
+@pytest.fixture
+def first_build(monkeypatch):
+    """Records what the wrapper warms instead of importing the real clients."""
+    plugin = _load_plugin()
+    warmed: list = []
+    monkeypatch.setattr(plugin, "_warm_openai", lambda: warmed.append("openai"))
+    monkeypatch.setattr(plugin, "_warm_memory_provider", lambda: warmed.append("memory"))
+    return plugin, warmed
+
+
+def test_register_wraps_the_gateway_warmup(hindsight, fake_gateway, first_build):
+    mod, calls = fake_gateway
+    plugin, warmed = first_build
+    plugin.register(object())
+    assert mod._warm_turn_machinery_sync() == 7
+    assert calls == ["core"] and warmed == ["openai", "memory"]
+
+
+def test_warmup_wrap_is_idempotent(hindsight, fake_gateway, first_build):
+    mod, calls = fake_gateway
+    plugin, warmed = first_build
+    assert plugin.patch_gateway_warmup() is True
+    wrapped = mod._warm_turn_machinery_sync
+    assert plugin.patch_gateway_warmup() is True
+    assert mod._warm_turn_machinery_sync is wrapped
+    mod._warm_turn_machinery_sync()
+    assert calls == ["core"] and warmed == ["openai", "memory"]
+
+
+def test_register_never_imports_the_gateway(hindsight, monkeypatch):
+    """Dashboard, relay and CLI processes load plugins too: they must not pay the gateway import."""
+    monkeypatch.delitem(sys.modules, "gateway.run", raising=False)
+    plugin = _load_plugin()
+    assert plugin.patch_gateway_warmup() is False
+    assert "gateway.run" not in sys.modules
+
+
+def test_a_failed_extra_warm_never_fails_the_core_warmup(hindsight, fake_gateway, monkeypatch, caplog):
+    mod, calls = fake_gateway
+    plugin = _load_plugin()
+
+    def boom():
+        raise RuntimeError("no client")
+
+    monkeypatch.setattr(plugin, "_warm_openai", boom)
+    monkeypatch.setattr(plugin, "_warm_memory_provider", boom)
+    plugin.patch_gateway_warmup()
+    assert mod._warm_turn_machinery_sync() == 7
+    assert calls == ["core"] and "first-build warm-up skipped" in caplog.text
+
+
+def test_memory_warm_runs_the_configured_providers_availability_check(monkeypatch):
+    plugin = _load_plugin()
+    checked: list = []
+
+    class Provider:
+        def is_available(self):
+            checked.append("is_available")
+            return True
+
+    loads: list = []
+
+    def load(name, **kwargs):
+        loads.append((name, kwargs))
+        return Provider()
+
+    monkeypatch.setattr(plugin, "_configured_memory_provider", lambda: "hindsight")
+    monkeypatch.setattr("plugins.memory.load_memory_provider", load)
+    plugin._warm_memory_provider()
+    assert loads == [("hindsight", {"register_skills": False})] and checked == ["is_available"]
+
+
+@pytest.mark.parametrize("name", ["", "builtin"])
+def test_memory_warm_skips_core_providers(monkeypatch, name):
+    plugin = _load_plugin()
+    monkeypatch.setattr(plugin, "_configured_memory_provider", lambda: name)
+    monkeypatch.setattr("plugins.memory.load_memory_provider",
+                        lambda *a, **k: pytest.fail("core provider has nothing to warm"))
+    plugin._warm_memory_provider()
+
+
+def test_openai_warm_fills_the_lazy_client_class():
+    from agent import process_bootstrap
+
+    plugin = _load_plugin()
+    plugin._warm_openai()
+    assert process_bootstrap._OPENAI_CLS_CACHE is not None and "openai" in sys.modules
+
+
+def test_gateway_startup_still_calls_the_warmup_through_the_module():
+    """The wrap only reaches startup while it looks the function up on ``gateway.run`` at call time."""
+    import inspect
+
+    import gateway.run as gateway_run
+    from gateway.run_startup import GatewayStartupMixin
+
+    assert callable(gateway_run._warm_turn_machinery_sync)
+    src = inspect.getsource(GatewayStartupMixin._warm_turn_prerequisites)
+    assert "from gateway.run import _warm_turn_machinery_sync" in src
