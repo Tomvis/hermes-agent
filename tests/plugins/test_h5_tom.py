@@ -291,7 +291,7 @@ def test_loads_with_the_exact_surface(loaded):
     assert row["enabled"] is True and not row.get("error"), row
     plugin = loaded._plugins[PLUGIN]
     assert plugin.manifest.kind == "standalone" and plugin.manifest.source == "bundled"
-    assert sorted(plugin.tools_registered) == ["render_mermaid"]
+    assert sorted(plugin.tools_registered) == ["render_mermaid", "whatsapp_send"]
     assert sorted(plugin.hooks_registered) == ["post_tool_call", "transform_llm_output"]
     assert sorted(plugin.commands_registered) == ["recap"]
     assert not plugin.middleware_registered
@@ -358,7 +358,7 @@ def test_core_tool_present_means_no_plugin_tool_and_no_shadow_warning(tmp_path, 
         [row] = [p for p in manager.list_plugins() if p["name"] == PLUGIN]
         assert row["enabled"] is True and not row.get("error"), row
         plugin = manager._plugins[PLUGIN]
-        assert plugin.tools_registered == []
+        assert plugin.tools_registered == ["whatsapp_send"]
         assert sorted(plugin.hooks_registered) == ["post_tool_call", "transform_llm_output"]
         assert sorted(plugin.commands_registered) == ["recap"]
         assert not [r for r in caplog.records if "shadow" in r.getMessage()]
@@ -647,3 +647,86 @@ def test_recap_is_not_a_builtin_command():
 
     assert resolve_command("recap") is None
 
+
+
+# ── whatsapp_send (HERMES-180) ──────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def wa_send(loaded, monkeypatch):
+    """The plugin's whatsapp module with the core sender stubbed; returns (module, calls)."""
+    from gateway.outbound import send
+
+    calls = []
+
+    def fake(args, **kw):
+        calls.append(args)
+        return json.dumps({"success": True, "message_id": "m1", "mirrored": True})
+
+    monkeypatch.setattr(send, "send_message_tool", fake)
+    return loaded._plugins[PLUGIN].module.whatsapp, calls
+
+
+def test_whatsapp_send_is_in_the_whatsapp_toolset(loaded):
+    from tools.registry import registry
+
+    entry = registry.get_entry("whatsapp_send")
+    assert entry is not None and entry.toolset == "whatsapp"
+    assert registry.get_schema("whatsapp_send")["parameters"]["required"] == ["to", "message"]
+
+
+def test_whatsapp_send_needs_whatsapp_enabled(loaded, monkeypatch):
+    whatsapp = loaded._plugins[PLUGIN].module.whatsapp
+    monkeypatch.delenv("WHATSAPP_ENABLED", raising=False)
+    assert whatsapp.check_requirements() is False
+    monkeypatch.setenv("WHATSAPP_ENABLED", "false")
+    assert whatsapp.check_requirements() is False
+    monkeypatch.setenv("WHATSAPP_ENABLED", "true")
+    assert whatsapp.check_requirements() is True
+
+
+def test_whatsapp_send_targets_exactly_the_number(wa_send):
+    whatsapp, calls = wa_send
+    out = json.loads(whatsapp.whatsapp_send("+972 50-123-4567", "שלום, on my way"))
+    assert calls == [{"target": "whatsapp:+972501234567", "message": "שלום, on my way"}]
+    assert out == {"success": True, "message_id": "m1", "to": "+972501234567"}
+
+
+@pytest.mark.parametrize(
+    "to",
+    ["972501234567", "0501234567", "+0501234567", "+123", "120363001234567890@g.us", "whatsapp", "", None, 972501234567],
+)
+def test_whatsapp_send_refuses_anything_but_one_number(wa_send, to):
+    whatsapp, calls = wa_send
+    assert "error" in json.loads(whatsapp.whatsapp_send(to, "hi"))
+    assert calls == []
+
+
+@pytest.mark.parametrize("message", ["", "   ", None, "x" * 4001, "see MEDIA:/opt/data/.env", "a [[as_document]]"])
+def test_whatsapp_send_refuses_empty_long_or_attachment_text(wa_send, message):
+    whatsapp, calls = wa_send
+    assert "error" in json.loads(whatsapp.whatsapp_send("+972501234567", message))
+    assert calls == []
+
+
+def test_whatsapp_send_reports_an_unparseable_result_as_unclear(wa_send, monkeypatch):
+    from gateway.outbound import send
+
+    whatsapp, _ = wa_send
+    monkeypatch.setattr(send, "send_message_tool", lambda args, **kw: "not json")
+    assert "may or may not" in json.loads(whatsapp.whatsapp_send("+972501234567", "hi"))["error"]
+
+
+def test_whatsapp_send_module_name_is_the_real_sender(loaded):
+    from gateway.outbound import send
+
+    whatsapp = loaded._plugins[PLUGIN].module.whatsapp
+    assert whatsapp.SEND_MODULE == send.__name__ and callable(getattr(send, whatsapp.SEND_ATTR))
+
+
+def test_whatsapp_send_dispatches_through_the_registry(wa_send):
+    from tools.registry import registry
+
+    _, calls = wa_send
+    out = json.loads(registry.dispatch("whatsapp_send", {"to": "+972501234567", "message": "hi"}))
+    assert out["success"] is True and calls[0]["target"] == "whatsapp:+972501234567"

@@ -4,6 +4,8 @@
   only if the fork's core ``tools/diagram_tool.py`` would register it, so the two never collide.
 * Its PNG reaches the chat through the gateway's media auto-append (``media.py``).
 * ``/recap [n]``: the last n user/assistant texts of this chat (after ``/resume``).
+* ``whatsapp_send`` (toolset ``whatsapp``, HERMES-180): a WhatsApp message as the owner, for surfaces
+  without ``terminal`` (HA voice). Listed only while the gateway runs WhatsApp.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ import logging
 
 import tools.registry as _core_tools
 
-from . import diagram, media, recap
+from . import diagram, media, recap, whatsapp
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,11 @@ def register(ctx) -> None:
             lambda args, **kw: diagram.render_mermaid(args.get("source"), args.get("title")),
             check_fn=diagram.check_requirements, emoji="📊", default_platforms=("telegram",),
         )
+    ctx.register_tool(
+        "whatsapp_send", "whatsapp", whatsapp.WHATSAPP_SEND_SCHEMA,
+        lambda args, **kw: whatsapp.whatsapp_send(args.get("to"), args.get("message")),
+        check_fn=whatsapp.check_requirements, emoji="💬", default_platforms=(),
+    )
     ok = media.ensure_allowlist()
     logger.info("h5-tom: media via %s", "allowlist" if ok else "transform_llm_output")
     ctx.register_hook("post_tool_call", media.on_post_tool_call)  # never hold_stream
