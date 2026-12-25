@@ -12,6 +12,9 @@ provider's client (``hindsight_client``, ~2 s of pydantic schema building) on th
 the first HA turn after every restart waited ~3 s more than any later one. The gateway's boot warm-up
 (``gateway.run._warm_turn_machinery_sync``, run before the inbound gate opens) is wrapped to import both.
 
+HERMES-178: hermes-relay's ``pre_llm_call`` hook imports ``tui_gateway.server`` (~940 pydantic models,
+~0.8 s) on the first turn of every process. The same warm-up imports it when the relay is loaded.
+
 Patched at runtime so neither core nor the vendored plugin (``scripts/h5_vendored_hindsight.py``
 keeps it byte-equal to the catalog pin) is edited. If a re-vendor renames what this relies on, the
 patch is skipped with a warning and ``tests/plugins/test_h5_voice.py`` fails.
@@ -35,6 +38,8 @@ _PROVIDER_MODULE = "plugins.memory.hindsight"
 _MARK = "__h5_voice__"
 _GATEWAY_MODULE = "gateway.run"
 _GATEWAY_WARMUP = "_warm_turn_machinery_sync"
+_RELAY_MODULE = "hermes_plugins.hermes_relay"
+_RELAY_HOOK_IMPORT = "tui_gateway.server"
 
 
 def _no_wait(session_id: str) -> bool:
@@ -111,11 +116,17 @@ def _warm_memory_provider() -> None:
         provider.is_available()
 
 
+def _warm_relay_hook() -> None:
+    """Import what the relay's turn hook (``hooks.resolve_live_active_credential``) imports."""
+    if _RELAY_MODULE in sys.modules:
+        importlib.import_module(_RELAY_HOOK_IMPORT)
+
+
 def _wrap_warmup(original):
     @functools.wraps(original)
     def warm():
         result = original()
-        for step in (_warm_openai, _warm_memory_provider):
+        for step in (_warm_openai, _warm_memory_provider, _warm_relay_hook):
             try:
                 step()
             except Exception as exc:  # the build imports lazily again, as before
@@ -135,7 +146,7 @@ def patch_gateway_warmup() -> bool:
         return False
     if not getattr(original, _MARK, False):
         setattr(module, _GATEWAY_WARMUP, _wrap_warmup(original))
-        logger.info("h5-voice: gateway boot warm-up also imports the first agent build's clients")
+        logger.info("h5-voice: gateway boot warm-up also imports what the first turn loads lazily")
     return True
 
 

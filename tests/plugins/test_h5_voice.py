@@ -263,6 +263,7 @@ def first_build(monkeypatch):
     warmed: list = []
     monkeypatch.setattr(plugin, "_warm_openai", lambda: warmed.append("openai"))
     monkeypatch.setattr(plugin, "_warm_memory_provider", lambda: warmed.append("memory"))
+    monkeypatch.setattr(plugin, "_warm_relay_hook", lambda: warmed.append("relay"))
     return plugin, warmed
 
 
@@ -271,7 +272,7 @@ def test_register_wraps_the_gateway_warmup(hindsight, fake_gateway, first_build)
     plugin, warmed = first_build
     plugin.register(object())
     assert mod._warm_turn_machinery_sync() == 7
-    assert calls == ["core"] and warmed == ["openai", "memory"]
+    assert calls == ["core"] and warmed == ["openai", "memory", "relay"]
 
 
 def test_warmup_wrap_is_idempotent(hindsight, fake_gateway, first_build):
@@ -282,7 +283,7 @@ def test_warmup_wrap_is_idempotent(hindsight, fake_gateway, first_build):
     assert plugin.patch_gateway_warmup() is True
     assert mod._warm_turn_machinery_sync is wrapped
     mod._warm_turn_machinery_sync()
-    assert calls == ["core"] and warmed == ["openai", "memory"]
+    assert calls == ["core"] and warmed == ["openai", "memory", "relay"]
 
 
 def test_register_never_imports_the_gateway(hindsight, monkeypatch):
@@ -302,6 +303,7 @@ def test_a_failed_extra_warm_never_fails_the_core_warmup(hindsight, fake_gateway
 
     monkeypatch.setattr(plugin, "_warm_openai", boom)
     monkeypatch.setattr(plugin, "_warm_memory_provider", boom)
+    monkeypatch.setattr(plugin, "_warm_relay_hook", boom)
     plugin.patch_gateway_warmup()
     assert mod._warm_turn_machinery_sync() == 7
     assert calls == ["core"] and "first-build warm-up skipped" in caplog.text
@@ -343,6 +345,29 @@ def test_openai_warm_fills_the_lazy_client_class():
     plugin = _load_plugin()
     plugin._warm_openai()
     assert process_bootstrap._OPENAI_CLS_CACHE is not None and "openai" in sys.modules
+
+
+def _record_imports(plugin, monkeypatch) -> list:
+    imported: list = []
+    monkeypatch.setattr(plugin.importlib, "import_module", imported.append)
+    return imported
+
+
+def test_relay_warm_imports_what_the_relay_turn_hook_imports(monkeypatch):
+    """HERMES-178: hermes-relay's ``pre_llm_call`` hook imports the TUI gateway server (~0.8 s, once)."""
+    plugin = _load_plugin()
+    monkeypatch.setitem(sys.modules, "hermes_plugins.hermes_relay", types.ModuleType("hermes_plugins.hermes_relay"))
+    imported = _record_imports(plugin, monkeypatch)
+    plugin._warm_relay_hook()
+    assert imported == ["tui_gateway.server"]
+
+
+def test_relay_warm_is_skipped_without_the_relay(monkeypatch):
+    plugin = _load_plugin()
+    monkeypatch.delitem(sys.modules, "hermes_plugins.hermes_relay", raising=False)
+    imported = _record_imports(plugin, monkeypatch)
+    plugin._warm_relay_hook()
+    assert imported == []
 
 
 def test_gateway_startup_still_calls_the_warmup_through_the_module():
