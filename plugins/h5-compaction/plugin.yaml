@@ -1,0 +1,5 @@
+name: h5-compaction
+version: "1.0.0"
+kind: standalone
+description: "h5 (HERMES-181): an automatic context compaction keeps every topic of the chat instead of favouring the last three user messages"
+author: Tomvis
