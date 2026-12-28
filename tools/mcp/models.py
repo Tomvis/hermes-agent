@@ -556,6 +556,7 @@ _VIEW_POLICY_KEYS = frozenset({
     "spend_limit",
     "cost_currency",
     "supports_parallel_tool_calls",
+    "drop_empty_args",
 })
 
 
@@ -584,6 +585,7 @@ class ViewPolicy:
     trust: Literal["full", "untrusted"] = "full"
     required: bool = False
     parallel_calls: bool = False
+    drop_empty_args: bool = False
     costs_digest: str = ""
 
 
@@ -633,6 +635,7 @@ class ServerSpec:
             trust=_normalize_trust_tier(cfg.get("trust")),
             required=bool(cfg.get("required", False)),
             parallel_calls=_parse_boolish(cfg.get("supports_parallel_tool_calls", False), default=False),
+            drop_empty_args=_parse_boolish(cfg.get("drop_empty_args"), default=False),
             costs_digest=_canonical_digest(cost_fields) if cost_fields else "",
         )
         return cls(name=name, transport_identity=identity, view_policy=policy)

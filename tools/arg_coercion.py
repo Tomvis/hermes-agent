@@ -12,7 +12,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict
 
-from tools.registry import registry
+from tools.registry import ToolEntry, registry
 from tools.schema_sanitizer import resolve_local_schema_ref
 
 # Logger name kept as "model_tools": these messages were always emitted under
@@ -41,6 +41,7 @@ def coerce_tool_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
 
     entry = registry.get_entry(tool_name)
     strict = entry is not None and entry.strict_args
+    _drop_empty_optional_args(entry, args, parameters)  # before "" for an array is wrapped into [""]
 
     for key, value in list(args.items()):
         prop_schema = properties.get(key)
@@ -100,7 +101,19 @@ def coerce_tool_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
                     coerced, prop_schema, root_schema=parameters
                 )
 
+    _drop_empty_optional_args(entry, args, parameters)  # a JSON-encoded "[]" is blank only once parsed
     return args
+
+
+def _drop_empty_optional_args(entry: ToolEntry | None, args: dict[str, Any], parameters: dict) -> None:
+    """For a ``drop_empty_args`` tool, remove ``""``, ``[]``, ``{}`` and ``None`` from the arguments
+    *parameters* declares but does not require. ``0``, ``False`` and undeclared names stay."""
+    if entry is None or not entry.drop_empty_args:
+        return
+    required = parameters.get("required")
+    optional = set(parameters["properties"]) - set(required if isinstance(required, list) else ())
+    for key in [k for k, v in args.items() if k in optional and v in (None, "", [], {})]:
+        del args[key]
 
 
 def _union_branch_types(schema: dict, root_schema: Any) -> str | list | None:

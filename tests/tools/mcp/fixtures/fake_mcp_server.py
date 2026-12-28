@@ -143,6 +143,19 @@ def build_stdio_server() -> MCPServer:
     def unicode_meta(note: str = "ok") -> str:
         return note
 
+    @server.tool(
+        name="turn_on",
+        description="Reject a blank slot instead of reading it as unset, like Home Assistant intents.",
+        annotations=types.ToolAnnotations(readOnlyHint=True),
+    )
+    def turn_on(note: str, area: str = "unset", domain: list[str] | None = None, brightness: int = 100) -> types.CallToolResult:
+        blank = not area or (domain is not None and not all(domain or [""]))
+        got = json.dumps({"note": note, "area": area, "domain": domain, "brightness": brightness})
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text="Received invalid slot info" if blank else got)],
+            isError=blank,
+        )
+
     @server.resource("memo://welcome")
     def welcome_resource() -> str:
         return "hello from fake resource"

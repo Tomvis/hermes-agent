@@ -6,6 +6,7 @@ coerce_tool_args() fixes these type mismatches by comparing argument values
 against the tool's JSON Schema before dispatch.
 """
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import tools.schemas
@@ -70,6 +71,22 @@ class TestCoerceValue:
 
 class TestCoerceToolArgs:
     """Integration tests for coerce_tool_args using the tool registry."""
+
+    def test_drop_empty_args_omits_only_blank_optional_arguments(self):
+        props = {"area": {"type": "string"}, "domain": {"type": "array", "items": {"type": "string"}},
+                 "cfg": {"type": "object"}, "level": {"type": "integer"}, "on": {"type": "boolean"},
+                 "note": {"type": "string"}}
+        schema = {"parameters": {"type": "object", "properties": props, "required": ["note"]}}
+        for drop in (True, False):
+            for blank in ("", None, [], {}, "[]"):
+                sent = {"domain": blank, "note": "", "level": 0, "on": False, "undeclared": ""}
+                entry = SimpleNamespace(strict_args=False, drop_empty_args=drop)
+                with patch("tools.arg_coercion.registry.get_schema", return_value=schema), \
+                        patch("tools.arg_coercion.registry.get_entry", return_value=entry):
+                    result = coerce_tool_args("test_tool", dict(sent))
+                assert ("domain" in result) is not drop
+                assert {k: v for k, v in result.items() if k != "domain"} == {
+                    "note": "", "level": 0, "on": False, "undeclared": ""}
 
     def test_real_read_file_schema(self):
         """Test against the actual read_file schema from the registry."""

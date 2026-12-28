@@ -1370,7 +1370,7 @@ def _resolve_name_collisions(name: str, candidates: list[_Candidate]) -> list[_C
 
 
 def _register_candidates(name: str, candidates: list[_Candidate], *, check_fn: Callable,
-                         scope: Callable[[], Optional[str]], lazy: bool, key=None, execution_timeout=None) -> list[str]:
+                         scope: Callable[[], Optional[str]], lazy: bool, key=None, config: dict) -> list[str]:
     """Register candidates under toolset ``mcp-{name}``; returns the names that landed. The
     ownership pre-check is advisory (servers connect in parallel): ``registry.register()`` is
     the atomic gate and its verdict is re-read after every call. *key* is the connection whose
@@ -1398,7 +1398,8 @@ def _register_candidates(name: str, candidates: list[_Candidate], *, check_fn: C
         registry.register(
             name=c.registry_name, toolset=toolset_name, schema=c.schema, handler=c.handler, check_fn=check_fn,
             is_async=False, description=c.schema.get("description") or "", scope=scope_value,
-            execution_timeout=execution_timeout)
+            execution_timeout=config.get("timeout"),
+            drop_empty_args=not c.is_utility and _parse_boolish(config.get("drop_empty_args"), default=False))
         if registry.get_toolset_for_tool(c.registry_name) == toolset_name:
             _track_mcp_tool_server(c.registry_name, name)
             if scope_value is not None:
@@ -1462,7 +1463,7 @@ def _register_server_tools(name: str, server: "MCPServerTask", config: dict) -> 
     registered = _register_candidates(
         name, _resolve_name_collisions(name, candidates),
         check_fn=_make_check_fn(name), scope=lambda: _models._server_registry_scope(key), lazy=False, key=key,
-        execution_timeout=config.get("timeout"))
+        config=config)
     if registered and not (_models._server_registry_scope(key) or '').startswith('editor-session:'):
         _write_schema_cache(name, server, config, should_register)
     return registered
@@ -1686,7 +1687,7 @@ def restore_adopter_overlay_for_server(
                 names = _register_candidates(
                     name, resolved_candidates,
                     check_fn=_make_check_fn(name), scope=lambda: scope, lazy=False, key=key,
-                    execution_timeout=config.get("timeout"))
+                    config=config)
                 if replace_view:
                     previous = server._adopter_tool_names.get(scope, set())
                     for stale in previous - set(names):
@@ -1798,7 +1799,7 @@ def _register_connected_into_current_scope(servers: dict) -> int:
         names = _register_candidates(
             name, _resolve_name_collisions(name, candidates),
             check_fn=_make_check_fn(name), scope=lambda: scope, lazy=False, key=key,
-            execution_timeout=config.get("timeout"))
+            config=config)
         if names:
             registered_servers += 1
             with _store.lock:
@@ -1826,7 +1827,7 @@ def _register_from_cache_sync(name: str, config: dict, entry: dict) -> list[str]
     candidates += _utility_candidates(name, utility_tools_from_cache_entry(entry), tool_timeout)
     registered = _register_candidates(
         name, candidates, check_fn=_make_check_fn(name), scope=_models._mcp_registry_scope, lazy=True,
-        execution_timeout=config.get("timeout"))
+        config=config)
     if registered:
         with _store.lock:
             key = _server_key(name)

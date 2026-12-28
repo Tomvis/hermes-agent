@@ -10,7 +10,9 @@ import pytest
 
 from approval.context import reset_current_session_key, set_current_session_key
 from approval.gate import approve_session, clear_session
+from model_tools import handle_function_call
 from tests.tools.mcp.fixtures import RunningFakeHttpMcpServer, reset_mcp_state, stdio_server_config
+from tools.deferral import validate_deferred_call_args
 from tools.mcp.manager import discover_mcp_tools, mcp_servers_ready, register_mcp_servers
 from tools.mcp.models import get_runtime_store
 from tools.mcp.policy import (
@@ -22,6 +24,7 @@ from tools.mcp.policy import (
     _trust_gate_check,
     classify_retry_safety,
 )
+from tools.mcp.runtime import reconcile_mcp_servers_with_config, shutdown_mcp_servers
 from tools.mcp.schema import config_fingerprint, get_cached_entry, write_cache_entry
 from tools.registry import registry
 
@@ -144,6 +147,37 @@ def test_lazy_schema_cache_cold_registers_and_connects_on_first_call(hermes_home
     assert out["result"] == "woke-up"
     assert boot_marker.exists()
     assert "lazy_srv" in mcp_servers_ready()
+
+
+@pytest.mark.parametrize("from_cache", [False, True])
+def test_drop_empty_args_omits_blank_optional_arguments_on_a_real_server(hermes_home, from_cache: bool) -> None:
+    def config(**extra: Any) -> dict[str, Any]:
+        return {"mcp_servers": {"ha": stdio_server_config(extra={"trust": "full", "lazy": from_cache, **extra})}}
+
+    def turn_on(area: Any, domain: Any) -> str:
+        return handle_function_call(
+            "mcp__ha__turn_on", {"note": "", "brightness": 0, "area": area, "domain": domain})
+
+    hermes_home.write_config(config())
+    discover_mcp_tools()
+    assert "Received invalid slot info" in turn_on("", [])
+    pid = _call("mcp__ha__pid")["result"]
+
+    hermes_home.write_config(config(drop_empty_args=True))
+    if from_cache:
+        write_cache_entry("ha", config_fingerprint(config()["mcp_servers"]["ha"]), tools=[
+            {"name": "turn_on", "inputSchema": registry.get_entry("mcp__ha__turn_on").schema["parameters"]}])
+        shutdown_mcp_servers()
+        discover_mcp_tools()
+        assert not get_runtime_store().servers  # registered from the schema cache, not connected
+    else:
+        reconcile_mcp_servers_with_config()
+        assert _call("mcp__ha__pid")["result"] == pid  # a policy change, not a restart
+    for area, domain in (("", []), (None, None), ("", "")):
+        # tool_call checks arguments against the schema first, and must judge what the server will receive.
+        assert validate_deferred_call_args("mcp__ha__turn_on", {"note": "", "area": area, "domain": domain}) is None
+        out = json.loads(json.loads(turn_on(area, domain))["result"])
+        assert out == {"note": "", "area": "unset", "domain": None, "brightness": 0}
 
 
 def test_cost_policy_enforces_spend_limit_on_real_tool_calls(hermes_home) -> None:
