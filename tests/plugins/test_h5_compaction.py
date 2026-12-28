@@ -8,6 +8,7 @@ ones to be lost.
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -29,13 +30,21 @@ def _load_plugin():
     return mod
 
 
+def _current() -> dict:
+    """What the class resolves each name to; upstream defines them on mixins (v1.1.2), the patch on the class."""
+    return {name: inspect.getattr_static(ContextCompressor, name) for name in _PATCHED}
+
+
 @pytest.fixture(autouse=True)
 def _restore_compressor():
     """The patch is class-wide; leave the class as other tests expect it."""
-    saved = {name: ContextCompressor.__dict__[name] for name in _PATCHED}
+    own = {name: ContextCompressor.__dict__[name] for name in _PATCHED if name in ContextCompressor.__dict__}
     yield
-    for name, value in saved.items():
-        setattr(ContextCompressor, name, value)
+    for name in _PATCHED:
+        if name in own:
+            setattr(ContextCompressor, name, own[name])
+        elif name in ContextCompressor.__dict__:
+            delattr(ContextCompressor, name)
 
 
 @pytest.fixture
@@ -102,20 +111,21 @@ def test_a_focus_the_user_asked_for_is_untouched(plugin):
 
 
 def test_patch_is_idempotent(plugin):
-    before = {name: ContextCompressor.__dict__[name] for name in _PATCHED}
+    before = _current()
     assert plugin.patch_compressor() is True
-    assert {name: ContextCompressor.__dict__[name] for name in _PATCHED} == before
+    assert _current() == before
     assert _compact().count(plugin.COVERAGE_RULE) == 1
 
 
 @pytest.mark.parametrize("name", _PATCHED)
 def test_patch_refuses_a_compressor_without_the_expected_internals(name, monkeypatch, caplog):
     plugin = _load_plugin()
-    monkeypatch.delattr(ContextCompressor, name)
+    owner = next(cls for cls in ContextCompressor.__mro__ if name in cls.__dict__)
+    monkeypatch.delattr(owner, name)
     other = next(n for n in _PATCHED if n != name)
-    before = ContextCompressor.__dict__[other]
+    before = inspect.getattr_static(ContextCompressor, other)
     assert plugin.patch_compressor() is False
-    assert ContextCompressor.__dict__[other] is before
+    assert inspect.getattr_static(ContextCompressor, other) is before
     assert "h5-compaction" in caplog.text
 
 
